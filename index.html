@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NeuroEduca - Simulador Neurológico</title>
+    
+    <!-- Tailwind CSS (Estilos) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Lucide Icons (Iconos) -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <style>
+        /* Animaciones suaves */
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .animate-fade-in { animation: fadeIn 0.5s ease-out forwards; }
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans selection:bg-indigo-100 p-4 md:p-8 min-h-screen">
+
+    <!-- Contenedor Principal -->
+    <div id="app-container" class="max-w-4xl mx-auto bg-white rounded-2xl shadow-xl overflow-hidden border border-slate-200 min-h-[600px] flex flex-col relative">
+        
+        <!-- HEADER (Se renderiza dinámicamente) -->
+        <div id="header-container"></div>
+
+        <!-- CONTENIDO PRINCIPAL -->
+        <main id="main-content" class="flex-1 relative bg-slate-50/50 overflow-y-auto"></main>
+
+    </div>
+
+    <script>
+        // --- DATOS Y CONSTANTES ---
+        const KORSAKOFF_PRESETS = [
+            ["sol", "mesa", "gato", "reloj", "casa", "luna", "zapato", "tren", "agua", "flor"],
+            ["pan", "silla", "libro", "perro", "luz", "mar", "piedra", "nube", "rojo", "caja"],
+            ["árbol", "cielo", "mano", "papel", "gris", "vaso", "hoja", "tecla", "ratón", "fuego"]
+        ];
+        const KORSAKOFF_DISTRACTORS = ["espejo", "camisa", "bosque", "montaña", "río", "nieve", "techo", "pared", "jardín", "lápiz"];
+
+        const HUNTINGTON_QUESTIONS = [
+            { id: 1, question: "La enfermedad de Huntington es causada por una infección viral o bacteriana.", isTrue: false, explanation: "Falso. Es una enfermedad genética hereditaria causada por un defecto en el gen HTT." },
+            { id: 2, question: "El síntoma motor más característico es la 'corea' (movimientos involuntarios).", isTrue: true, explanation: "Verdadero. La corea consiste en movimientos bruscos e involuntarios de las extremidades y músculos faciales." },
+            { id: 3, question: "La enfermedad solo afecta el movimiento, no la capacidad cognitiva.", isTrue: false, explanation: "Falso. También causa deterioro cognitivo (problemas para pensar, razonar) y trastornos psiquiátricos." },
+            { id: 4, question: "Si un padre tiene el gen defectuoso, hay un 50% de probabilidad de que el hijo lo herede.", isTrue: true, explanation: "Verdadero. Tiene una herencia autosómica dominante." },
+            { id: 5, question: "Los síntomas suelen aparecer normalmente entre los 30 y 50 años.", isTrue: true, explanation: "Verdadero. Aunque existe una variante juvenil, la edad media de inicio es la adultez." },
+            { id: 6, question: "Actualmente existe una cura que puede detener o revertir el avance de la enfermedad.", isTrue: false, explanation: "Falso. No existe cura hoy en día, solo tratamientos para controlar y aliviar los síntomas." },
+            { id: 7, question: "La enfermedad afecta por igual a hombres y mujeres.", isTrue: true, explanation: "Verdadero. Al ser una herencia autosómica (no ligada a los cromosomas sexuales), ambos géneros tienen el mismo riesgo." },
+            { id: 8, question: "Es posible saber si una persona desarrollará la enfermedad mediante un análisis genético antes de tener síntomas.", isTrue: true, explanation: "Verdadero. Existe una prueba genética predictiva disponible para personas con antecedentes familiares." },
+            { id: 9, question: "Si un hijo de un afectado NO hereda el gen, aún puede transmitir la enfermedad a sus propios hijos (saltar una generación).", isTrue: false, explanation: "Falso. Si no se hereda el gen defectuoso, la cadena se rompe y no se puede transmitir a la siguiente generación." },
+            { id: 10, question: "La depresión, ansiedad o irritabilidad pueden aparecer años antes que los problemas de movimiento.", isTrue: true, explanation: "Verdadero. Los síntomas psiquiátricos y conductuales a menudo preceden a los síntomas motores visibles." }
+        ];
+
+        // --- ESTADO GLOBAL (Simulación de React State) ---
+        const state = {
+            currentView: 'menu', // menu, korsakoff, huntington
+            
+            // Korsakoff State
+            k_phase: 'setup', // setup, memorize, recall, challenge, results
+            k_words: Array(10).fill(''),
+            k_timeLeft: 20,
+            k_recalledList: [],
+            k_recallInput: '',
+            k_challengeList: [],
+            k_challengeIndex: 0,
+            k_challengeAnswers: [],
+            k_timerInterval: null,
+
+            // Huntington State
+            h_started: false,
+            h_gameEnded: false,
+            h_currentQ: 0,
+            h_score: 0,
+            h_showExplanation: false,
+            h_timer: 15,
+            h_userAnswer: null,
+            h_timerInterval: null
+        };
+
+        // --- UTILIDADES ---
+        const normalize = (str) => str.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+        const el = (id) => document.getElementById(id);
+
+        // --- RENDERIZADO PRINCIPAL ---
+        function render() {
+            renderHeader();
+            const main = el('main-content');
+            main.innerHTML = ''; // Limpiar contenido anterior
+
+            if (state.currentView === 'menu') renderMenu(main);
+            else if (state.currentView === 'korsakoff') renderKorsakoff(main);
+            else if (state.currentView === 'huntington') renderHuntington(main);
+
+            lucide.createIcons(); // Reactivar iconos
+        }
+
+        function renderHeader() {
+            const container = el('header-container');
+            const showBack = state.currentView !== 'menu';
+            
+            container.innerHTML = `
+                <header class="bg-indigo-700 p-4 text-white flex items-center justify-between shadow-md z-10">
+                    <div class="flex items-center gap-3">
+                        <i data-lucide="brain" class="w-8 h-8 text-indigo-200"></i>
+                        <div>
+                            <h1 class="text-xl font-bold tracking-tight">NeuroEduca</h1>
+                            <p class="text-indigo-200 text-xs">Simulaciones y Educación Neurológica</p>
+                        </div>
+                    </div>
+                    ${showBack ? `
+                        <button onclick="goToMenu()" class="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2">
+                            <i data-lucide="home" class="w-4 h-4"></i> Volver al Menú
+                        </button>
+                    ` : ''}
+                </header>
+            `;
+        }
+
+        // --- LÓGICA: MENÚ ---
+        function goToMenu() {
+            clearInterval(state.k_timerInterval);
+            clearInterval(state.h_timerInterval);
+            state.currentView = 'menu';
+            // Resetear estados al volver
+            resetKorsakoff();
+            resetHuntington();
+            render();
+        }
+
+        function renderMenu(container) {
+            container.innerHTML = `
+                <div class="p-8 md:p-12 h-full flex flex-col items-center justify-center space-y-8 animate-fade-in">
+                    <div class="text-center max-w-lg mb-4">
+                        <h2 class="text-3xl font-bold text-slate-800 mb-3">Selecciona una Actividad</h2>
+                        <p class="text-slate-500">Explora diferentes condiciones neurológicas a través de simulaciones interactivas.</p>
+                    </div>
+
+                    <div class="grid md:grid-cols-2 gap-6 w-full max-w-3xl">
+                        <!-- Botón Korsakoff -->
+                        <button onclick="startKorsakoffActivity()" class="group relative bg-white p-8 rounded-2xl border-2 border-slate-200 hover:border-indigo-500 hover:shadow-lg transition-all text-left flex flex-col gap-4">
+                            <div class="bg-indigo-100 w-12 h-12 rounded-full flex items-center justify-center group-hover:bg-indigo-600 transition-colors">
+                                <i data-lucide="activity" class="w-6 h-6 text-indigo-600 group-hover:text-white"></i>
+                            </div>
+                            <div>
+                                <h3 class="text-xl font-bold text-slate-800 mb-1 group-hover:text-indigo-700">Memorias Confusas</h3>
+                                <p class="text-sm text-indigo-600 font-semibold mb-2">Enfermedad de Korsakoff</p>
+                                <p class="text-slate-500 text-sm leading-relaxed">
+                                    Experimenta las dificultades de memoria y enfréntate a la confabulación: ¿Podrás distinguir tus recuerdos reales de los falsos?
+                                </p>
+                            </div>
+                            <div class="mt-auto pt-4 flex items-center text-indigo-600 font-medium text-sm group-hover:translate-x-1 transition-transform">
+                                Iniciar Actividad <i data-lucide="chevron-right" class="w-4 h-4 ml-1"></i>
+                            </div>
+                        </button>
+
+                        <!-- Botón Huntington -->
+                        <button onclick="startHuntingtonActivity()" class="group relative bg-white p-8 rounded-2xl border-2 border-slate-200 hover:border-rose-500 hover:shadow-lg transition-all text-left flex flex-col gap-4">
+                            <div class="bg-rose-100 w-12 h-12 rounded-full flex items-center justify-center group-hover:bg-rose-600 transition-colors">
+                                <i data-lucide="dna" class="w-6 h-6 text-rose-600 group-hover:text-white"></i>
+                            </div>
+                            <div>
+                                <h3 class="text-xl font-bold text-slate-800 mb-1 group-hover:text-rose-700">Verdadero o Falso</h3>
+                                <p class="text-sm text-rose-600 font-semibold mb-2">Enfermedad de Huntington</p>
+                                <p class="text-slate-500 text-sm leading-relaxed">
+                                    Desmiente mitos sobre síntomas y causas. Responde contra reloj para poner a prueba tu conocimiento.
+                                </p>
+                            </div>
+                            <div class="mt-auto pt-4 flex items-center text-rose-600 font-medium text-sm group-hover:translate-x-1 transition-transform">
+                                Iniciar Actividad <i data-lucide="chevron-right" class="w-4 h-4 ml-1"></i>
+                            </div>
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        // --- LÓGICA: KORSAKOFF ---
+        function startKorsakoffActivity() {
+            state.currentView = 'korsakoff';
+            resetKorsakoff();
+            render();
+        }
+
+        function resetKorsakoff() {
+            state.k_phase = 'setup';
+            state.k_words = Array(10).fill('');
+            state.k_recalledList = [];
+            state.k_challengeAnswers = [];
+            state.k_recallInput = '';
+            clearInterval(state.k_timerInterval);
+        }
+
+        function renderKorsakoff(container) {
+            // Render Progress Bar
+            let phases = ['setup', 'memorize', 'recall', 'challenge', 'results'];
+            let labels = ['Configurar', 'Memorizar', 'Recordar', 'Confusión', 'Resultados'];
+            let activeIdx = phases.indexOf(state.k_phase);
+
+            let progressHTML = `<div class="flex items-center justify-between mb-8 px-2 max-w-2xl mx-auto pt-6">`;
+            labels.forEach((label, idx) => {
+                let color = idx === activeIdx ? 'text-indigo-600' : 'text-slate-400';
+                let dot = idx === activeIdx ? 'bg-indigo-600' : 'bg-slate-300';
+                progressHTML += `
+                    <div class="text-xs font-semibold ${color} flex flex-col items-center gap-1">
+                        <div class="w-2 h-2 rounded-full ${dot}"></div>
+                        <span class="hidden sm:inline">${label}</span>
+                    </div>`;
+            });
+            progressHTML += `</div>`;
+
+            // Content Container
+            let contentHTML = `<div class="p-6 md:p-8 max-w-4xl mx-auto h-full animate-fade-in">`;
+            
+            // Phase Content
+            if (state.k_phase === 'setup') {
+                contentHTML += `
+                    <div class="space-y-6">
+                        <div class="bg-indigo-50 border border-indigo-100 p-6 rounded-xl">
+                            <h3 class="text-lg font-bold text-indigo-900 mb-2">Paso 1: Configuración</h3>
+                            <p class="text-indigo-700 text-sm">Define la lista de 10 palabras que se usarán en la prueba.</p>
+                        </div>
+                        <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+                            ${state.k_words.map((w, i) => `
+                                <input type="text" value="${w}" oninput="updateKWord(${i}, this.value)" 
+                                    class="border p-2 rounded text-center focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
+                                    placeholder="Palabra ${i + 1}">
+                            `).join('')}
+                        </div>
+                        <div class="flex gap-4 pt-4">
+                            <button onclick="kAutofillWords()" class="flex-1 py-3 border-2 border-indigo-600 text-indigo-600 rounded-lg font-bold hover:bg-indigo-50 transition">Sugerir Lista</button>
+                            <button onclick="kStartSim()" class="flex-1 py-3 bg-indigo-600 text-white rounded-lg font-bold hover:bg-indigo-700 transition shadow-lg shadow-indigo-200">Comenzar Prueba</button>
+                        </div>
+                    </div>`;
+            } else if (state.k_phase === 'memorize') {
+                contentHTML += `
+                    <div class="text-center py-12">
+                        <div class="mb-8">
+                            <div class="text-6xl font-black text-indigo-600 tabular-nums animate-pulse">${state.k_timeLeft}s</div>
+                            <p class="text-slate-500 mt-2">Memoriza las palabras</p>
+                        </div>
+                        <div class="flex flex-wrap gap-4 justify-center max-w-2xl mx-auto">
+                            ${state.k_words.map(w => `<span class="bg-white border border-slate-200 px-6 py-3 rounded-lg text-lg font-medium shadow-sm">${w}</span>`).join('')}
+                        </div>
+                    </div>`;
+            } else if (state.k_phase === 'recall') {
+                contentHTML += `
+                    <div class="max-w-md mx-auto space-y-6">
+                        <div class="text-center">
+                            <i data-lucide="eye-off" class="w-12 h-12 text-slate-400 mx-auto mb-4"></i>
+                            <h3 class="text-xl font-bold">Fase de Recuerdo Libre</h3>
+                            <p class="text-slate-500 text-sm">Sin mirar, escribe todas las palabras que recuerdes.</p>
+                        </div>
+                        <form onsubmit="kAddRecalled(event)" class="flex gap-2">
+                            <input id="recallInput" type="text" value="${state.k_recallInput}" 
+                                class="flex-1 border-2 border-slate-300 rounded-lg p-3 outline-none focus:border-indigo-500" 
+                                placeholder="Escribe y pulsa Enter" autocomplete="off" autofocus>
+                            <button type="submit" class="bg-indigo-600 text-white px-6 rounded-lg font-bold hover:bg-indigo-700">Agregar</button>
+                        </form>
+                        <div class="flex flex-wrap gap-2 min-h-[100px] bg-slate-100 p-4 rounded-lg items-start content-start">
+                            ${state.k_recalledList.length === 0 ? '<span class="text-slate-400 text-sm italic w-full text-center mt-4">Tus palabras aparecerán aquí...</span>' : ''}
+                            ${state.k_recalledList.map(w => `<span class="bg-white px-3 py-1 rounded-full text-sm shadow-sm text-slate-700 border border-slate-200">${w}</span>`).join('')}
+                        </div>
+                        <button onclick="kStartChallenge()" class="w-full py-3 bg-slate-800 text-white rounded-lg font-bold hover:bg-slate-900 transition flex justify-center items-center gap-2">
+                            Terminar y Pasar al Desafío <i data-lucide="chevron-right" class="w-4 h-4"></i>
+                        </button>
+                    </div>`;
+            } else if (state.k_phase === 'challenge') {
+                contentHTML += `
+                    <div class="max-w-md mx-auto text-center py-8">
+                        <i data-lucide="alert-circle" class="w-12 h-12 text-amber-500 mx-auto mb-4"></i>
+                        <h3 class="text-lg font-bold text-slate-700 mb-2">Desafío de Reconocimiento</h3>
+                        <p class="text-slate-500 mb-6 text-sm">Responde rápido: ¿Estaba esta palabra en la lista original?</p>
+                        
+                        <div class="bg-white border-2 border-indigo-100 rounded-2xl p-8 mb-8 shadow-sm">
+                            <span class="text-3xl font-black text-indigo-700 capitalize">${state.k_challengeList[state.k_challengeIndex]}</span>
+                        </div>
+                        
+                        <div class="grid grid-cols-2 gap-4">
+                            <button onclick="kAnswerChallenge(true)" class="py-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold shadow-lg shadow-indigo-200 transition-transform active:scale-95">SÍ estaba</button>
+                            <button onclick="kAnswerChallenge(false)" class="py-4 bg-white border-2 border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl font-bold transition-transform active:scale-95">NO estaba</button>
+                        </div>
+                        <p class="mt-6 text-xs text-slate-400 uppercase tracking-widest">Palabra ${state.k_challengeIndex + 1} de ${state.k_challengeList.length}</p>
+                    </div>`;
+            } else if (state.k_phase === 'results') {
+                const stats = kGetRecallStats();
+                const confabs = state.k_challengeAnswers.filter(a => a.userSaidYes && !a.isOriginal).length;
+                
+                contentHTML += `
+                    <div class="space-y-6">
+                        <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+                            <h3 class="text-xl font-bold text-slate-800 mb-6 flex items-center gap-2 border-b pb-4">
+                                <i data-lucide="activity" class="w-6 h-6 text-indigo-600"></i> Reporte de Memoria y Confabulación
+                            </h3>
+                            
+                            <div class="grid md:grid-cols-3 gap-4 mb-8">
+                                <div class="bg-blue-50 p-4 rounded-lg border border-blue-100 text-center">
+                                    <div class="text-3xl font-black text-blue-600 mb-1">${stats.correctCount} / 10</div>
+                                    <div class="text-xs font-bold text-blue-800 uppercase tracking-wide">Aciertos Libres</div>
+                                </div>
+                                <div class="bg-amber-50 p-4 rounded-lg border border-amber-100 text-center">
+                                    <div class="text-3xl font-black text-amber-600 mb-1">${stats.intrusionsCount}</div>
+                                    <div class="text-xs font-bold text-amber-800 uppercase tracking-wide">Intrusiones</div>
+                                </div>
+                                <div class="bg-red-50 p-4 rounded-lg border border-red-100 text-center">
+                                    <div class="text-3xl font-black text-red-600 mb-1">${confabs}</div>
+                                    <div class="text-xs font-bold text-red-800 uppercase tracking-wide">Confabulaciones</div>
+                                </div>
+                            </div>
+
+                            <div class="grid md:grid-cols-2 gap-6 bg-slate-50 p-4 rounded-lg mb-6">
+                                <div>
+                                    <h4 class="font-bold text-slate-700 mb-3 flex items-center gap-2"><i data-lucide="list" class="w-4 h-4"></i> Lista Original</h4>
+                                    <ul class="text-sm space-y-1 text-slate-600">
+                                        ${state.k_words.map(w => `<li class="border-b border-slate-200 pb-1">${w}</li>`).join('')}
+                                    </ul>
+                                </div>
+                                <div>
+                                    <h4 class="font-bold text-slate-700 mb-3 flex items-center gap-2"><i data-lucide="file-text" class="w-4 h-4"></i> Tu Recuerdo</h4>
+                                    <ul class="text-sm space-y-1">
+                                        ${state.k_recalledList.length === 0 ? '<li class="text-slate-400 italic">Nada escrito.</li>' : ''}
+                                        ${state.k_recalledList.map(w => {
+                                            const isCorrect = state.k_words.some(orig => normalize(orig) === normalize(w));
+                                            return `<li class="flex justify-between border-b border-slate-200 pb-1 ${isCorrect ? 'text-emerald-700 font-medium' : 'text-rose-600'}">
+                                                ${w} ${isCorrect ? '<i data-lucide="check" class="w-3 h-3"></i>' : '<i data-lucide="x" class="w-3 h-3"></i>'}
+                                            </li>`;
+                                        }).join('')}
+                                    </ul>
+                                </div>
+                            </div>
+
+                            <div class="text-sm text-slate-600 bg-indigo-50 p-4 rounded border border-indigo-100">
+                                <strong class="text-indigo-800 block mb-1">Análisis Clínico Simulado:</strong> 
+                                ${stats.intrusionsCount > 0 || confabs > 0 ? 
+                                    'Has experimentado <strong>intrusiones o confabulaciones</strong>. En Korsakoff, el cerebro "rellena" lagunas de memoria con datos falsos sin intención de mentir.' : 
+                                    'Tu memoria fue precisa. Un paciente con Korsakoff habría tenido más intrusiones y habría reconocido falsamente palabras en el desafío.'}
+                            </div>
+                        </div>
+                        <button onclick="resetKorsakoff(); render();" class="w-full py-3 bg-indigo-600 text-white rounded-lg font-bold hover:bg-indigo-700 transition">Reiniciar Simulación</button>
+                    </div>`;
+            }
+
+            contentHTML += `</div>`;
+            container.innerHTML = progressHTML + contentHTML;
+            
+            // Foco automático en recall
+            if(state.k_phase === 'recall' && document.getElementById('recallInput')) {
+                document.getElementById('recallInput').focus();
+            }
+        }
+
+        // Funciones auxiliares Korsakoff
+        function updateKWord(index, value) {
+            state.k_words[index] = value;
+        }
+
+        function kAutofillWords() {
+            const list = KORSAKOFF_PRESETS[Math.floor(Math.random() * KORSAKOFF_PRESETS.length)];
+            state.k_words = [...list];
+            render();
+        }
+
+        function kStartSim() {
+            if (state.k_words.some(w => w.trim() === '')) {
+                alert("Por favor completa las 10 palabras.");
+                return;
+            }
+            state.k_timeLeft = 20;
+            state.k_phase = 'memorize';
+            render();
+            state.k_timerInterval = setInterval(() => {
+                state.k_timeLeft--;
+                if (state.k_timeLeft <= 0) {
+                    clearInterval(state.k_timerInterval);
+                    state.k_phase = 'recall';
+                }
+                render();
+            }, 1000);
+        }
+
+        function kAddRecalled(e) {
+            e.preventDefault();
+            const input = document.getElementById('recallInput');
+            const val = input.value.trim();
+            if (val) {
+                state.k_recalledList.push(val);
+                state.k_recallInput = ''; // reset local input logic
+                input.value = '';
+                render();
+                document.getElementById('recallInput').focus();
+            }
+        }
+
+        function kStartChallenge() {
+            const originals = [...state.k_words].sort(() => 0.5 - Math.random()).slice(0, 5);
+            const distractors = [...KORSAKOFF_DISTRACTORS].sort(() => 0.5 - Math.random()).slice(0, 5);
+            state.k_challengeList = [...originals, ...distractors].sort(() => 0.5 - Math.random());
+            state.k_challengeIndex = 0;
+            state.k_challengeAnswers = [];
+            state.k_phase = 'challenge';
+            render();
+        }
+
+        function kAnswerChallenge(saidYes) {
+            const word = state.k_challengeList[state.k_challengeIndex];
+            const isOrig = state.k_words.some(w => normalize(w) === normalize(word));
+            state.k_challengeAnswers.push({ word, isOriginal: isOrig, userSaidYes: saidYes });
+            
+            if (state.k_challengeIndex < state.k_challengeList.length - 1) {
+                state.k_challengeIndex++;
+            } else {
+                state.k_phase = 'results';
+            }
+            render();
+        }
+
+        function kGetRecallStats() {
+            const normalizedOriginals = state.k_words.map(normalize);
+            let correctCount = 0;
+            let intrusionsCount = 0;
+            const uniqueRecalls = new Set(); // To avoid double counting
+
+            state.k_recalledList.forEach(w => {
+                const norm = normalize(w);
+                if (uniqueRecalls.has(norm)) return;
+                uniqueRecalls.add(norm);
+
+                if (normalizedOriginals.includes(norm)) correctCount++;
+                else intrusionsCount++;
+            });
+            return { correctCount, intrusionsCount };
+        }
+
+        // --- LÓGICA: HUNTINGTON ---
+        function startHuntingtonActivity() {
+            state.currentView = 'huntington';
+            resetHuntington();
+            render();
+        }
+
+        function resetHuntington() {
+            state.h_started = false;
+            state.h_gameEnded = false;
+            state.h_score = 0;
+            state.h_currentQ = 0;
+            state.h_timer = 15;
+            state.h_showExplanation = false;
+            clearInterval(state.h_timerInterval);
+        }
+
+        function renderHuntington(container) {
+            let contentHTML = `<div class="p-6 md:p-12 max-w-2xl mx-auto h-full flex flex-col justify-center animate-fade-in">`;
+
+            if (!state.h_started) {
+                contentHTML += `
+                    <div class="text-center">
+                        <div class="w-20 h-20 bg-rose-100 rounded-full flex items-center justify-center mb-6 mx-auto">
+                            <i data-lucide="dna" class="w-10 h-10 text-rose-600"></i>
+                        </div>
+                        <h2 class="text-3xl font-bold text-slate-800 mb-2">Verdadero o Falso</h2>
+                        <p class="text-rose-600 font-medium mb-6">Mitos y Realidades de Huntington</p>
+                        <p class="max-w-md mx-auto text-slate-500 mb-8 leading-relaxed">
+                            Tendrás 15 segundos por pregunta. Lee atentamente y decide si la afirmación es Verdadera o Falsa.
+                        </p>
+                        <button onclick="hStartGame()" class="px-8 py-3 bg-rose-600 hover:bg-rose-700 text-white text-lg font-bold rounded-full shadow-lg shadow-rose-200 transition-transform hover:scale-105 active:scale-95">
+                            Comenzar Reto
+                        </button>
+                    </div>`;
+            } else if (state.h_gameEnded) {
+                contentHTML += `
+                    <div class="text-center animate-fade-in">
+                        <h2 class="text-2xl font-bold text-slate-800 mb-6">Resultados Finales</h2>
+                        <div class="w-32 h-32 rounded-full border-8 border-rose-100 flex items-center justify-center mb-6 mx-auto">
+                            <div class="text-center">
+                                <span class="text-4xl font-black text-rose-600">${state.h_score}</span>
+                                <span class="text-slate-400 text-sm block">de ${HUNTINGTON_QUESTIONS.length}</span>
+                            </div>
+                        </div>
+                        <p class="max-w-md mx-auto text-slate-600 mb-8">
+                            ${state.h_score === HUNTINGTON_QUESTIONS.length ? '¡Excelente! Tienes un conocimiento sólido.' : 'Has aprendido datos importantes. ¡Vuelve a intentarlo!'}
+                        </p>
+                        <button onclick="resetHuntington(); render();" class="text-rose-600 font-bold hover:underline flex items-center gap-2 mx-auto">
+                            <i data-lucide="rotate-ccw" class="w-4 h-4"></i> Jugar de nuevo
+                        </button>
+                    </div>`;
+            } else {
+                const q = HUNTINGTON_QUESTIONS[state.h_currentQ];
+                
+                contentHTML += `
+                    <div class="flex justify-between items-center mb-8">
+                        <span class="text-xs font-bold text-slate-400 uppercase tracking-widest">Pregunta ${state.h_currentQ + 1}/${HUNTINGTON_QUESTIONS.length}</span>
+                        <div class="flex items-center gap-2 font-mono font-bold ${state.h_timer < 5 ? 'text-red-500' : 'text-slate-500'}">
+                            <i data-lucide="clock" class="w-4 h-4"></i> 00:${state.h_timer.toString().padStart(2, '0')}
+                        </div>
+                    </div>
+
+                    <div class="bg-white p-8 rounded-2xl shadow-sm border border-slate-100 mb-6 min-h-[200px] flex items-center justify-center text-center">
+                        <h3 class="text-xl md:text-2xl font-bold text-slate-800 leading-snug">"${q.question}"</h3>
+                    </div>`;
+
+                if (!state.h_showExplanation) {
+                    contentHTML += `
+                        <div class="grid grid-cols-2 gap-4">
+                            <button onclick="hHandleAnswer(true)" class="py-6 bg-emerald-50 border-2 border-emerald-200 text-emerald-700 rounded-xl font-bold text-xl hover:bg-emerald-100 transition active:scale-95">VERDADERO</button>
+                            <button onclick="hHandleAnswer(false)" class="py-6 bg-rose-50 border-2 border-rose-200 text-rose-700 rounded-xl font-bold text-xl hover:bg-rose-100 transition active:scale-95">FALSO</button>
+                        </div>`;
+                } else {
+                    const isCorrect = state.h_userAnswer === q.isTrue;
+                    contentHTML += `
+                        <div class="bg-slate-50 border-l-4 border-indigo-500 p-6 rounded-r-lg animate-fade-in">
+                            <div class="flex items-center gap-3 mb-2">
+                                ${isCorrect ? 
+                                    `<span class="flex items-center text-emerald-600 font-bold"><i data-lucide="check" class="w-5 h-5 mr-1"></i> ¡Correcto!</span>` : 
+                                    `<span class="flex items-center text-rose-600 font-bold"><i data-lucide="x" class="w-5 h-5 mr-1"></i> Incorrecto</span>`}
+                                <span class="text-slate-400 text-sm">La respuesta es: ${q.isTrue ? 'Verdadero' : 'Falso'}</span>
+                            </div>
+                            <p class="text-slate-700 mb-4">${q.explanation}</p>
+                            <button onclick="hNextQuestion()" class="w-full py-3 bg-indigo-600 text-white rounded-lg font-bold hover:bg-indigo-700 transition">
+                                ${state.h_currentQ < HUNTINGTON_QUESTIONS.length - 1 ? 'Siguiente Pregunta' : 'Ver Resultados'}
+                            </button>
+                        </div>`;
+                }
+            }
+            contentHTML += `</div>`;
+            container.innerHTML = contentHTML;
+        }
+
+        function hStartGame() {
+            state.h_started = true;
+            state.h_score = 0;
+            state.h_currentQ = 0;
+            state.h_timer = 15;
+            state.h_showExplanation = false;
+            render();
+            hStartTimer();
+        }
+
+        function hStartTimer() {
+            clearInterval(state.h_timerInterval);
+            state.h_timerInterval = setInterval(() => {
+                state.h_timer--;
+                if (state.h_timer <= 0) {
+                    hHandleAnswer(null); // Time out
+                }
+                render();
+            }, 1000);
+        }
+
+        function hHandleAnswer(answer) {
+            clearInterval(state.h_timerInterval);
+            state.h_userAnswer = answer;
+            state.h_showExplanation = true;
+            const q = HUNTINGTON_QUESTIONS[state.h_currentQ];
+            if (answer === q.isTrue) {
+                state.h_score++;
+            }
+            render();
+        }
+
+        function hNextQuestion() {
+            if (state.h_currentQ < HUNTINGTON_QUESTIONS.length - 1) {
+                state.h_currentQ++;
+                state.h_timer = 15;
+                state.h_showExplanation = false;
+                state.h_userAnswer = null;
+                render();
+                hStartTimer();
+            } else {
+                state.h_gameEnded = true;
+                render();
+            }
+        }
+
+        // --- INICIALIZACIÓN ---
+        document.addEventListener('DOMContentLoaded', () => {
+            render();
+        });
+
+    </script>
+</body>
+</html>
